@@ -31,4 +31,21 @@ export const c = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY;
     expect(hits.some((f) => f.message.includes('NEXT_PUBLIC_STRIPE_SECRET_KEY'))).toBe(true);
     expect(hits.some((f) => f.message.includes('NEXT_PUBLIC_DATABASE_URL'))).toBe(true);
   });
+
+  it('flags destructured secret-like NEXT_PUBLIC_* and VITE_* variables', () => {
+    const proj = makeTempProject({
+      'lib/env.ts': `const { NEXT_PUBLIC_API_SECRET: sec, NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY } = process.env;
+const { VITE_PRIVATE_KEY } = import.meta.env;
+export const vals = [sec, NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY, VITE_PRIVATE_KEY];
+`,
+    });
+    cleanups.push(proj.cleanup);
+
+    const res = scanProject(proj.root);
+    const hits = res.findings.filter((f) => f.ruleId === 'boundary/public-env-secret');
+    expect(hits.map((h) => h.evidence).sort()).toEqual([
+      'import.meta.env.VITE_PRIVATE_KEY',
+      'process.env.NEXT_PUBLIC_API_SECRET',
+    ]);
+  });
 });

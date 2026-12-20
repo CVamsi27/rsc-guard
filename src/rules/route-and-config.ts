@@ -21,16 +21,47 @@ export function runRouteAndConfigRules(ctx: ProjectContext, config: GuardConfig)
 
     // 1. `route/missing-auth` for App Router Route Handlers.
     if (mod.isRouteHandler && !PUBLIC_ROUTE_RE.test(mod.relPath)) {
-      for (const stmt of sf.statements) {
-        if (!hasExportModifier(stmt)) continue;
+      const localDecls = new Map<string, { handlerNode: ts.Node; locationNode: ts.Node }>();
+      const seenNodes = new Set<ts.Node>();
 
-        if (ts.isFunctionDeclaration(stmt) && stmt.name && MUTATING_HTTP_METHODS.has(stmt.name.text)) {
-          inspectRouteHandler(ctx, config, mod.relPath, sf, stmt.name.text, stmt, stmt.name, findings);
+      const checkHandler = (methodName: string, handlerNode: ts.Node, locationNode: ts.Node): void => {
+        if (!MUTATING_HTTP_METHODS.has(methodName) || seenNodes.has(handlerNode)) return;
+        seenNodes.add(handlerNode);
+        inspectRouteHandler(ctx, config, mod.relPath, sf, methodName, handlerNode, locationNode, findings);
+      };
+
+      for (const stmt of sf.statements) {
+        if (ts.isFunctionDeclaration(stmt) && stmt.name) {
+          localDecls.set(stmt.name.text, { handlerNode: stmt, locationNode: stmt.name });
+          if (hasExportModifier(stmt)) {
+            checkHandler(stmt.name.text, stmt, stmt.name);
+          }
         } else if (ts.isVariableStatement(stmt)) {
           for (const decl of stmt.declarationList.declarations) {
             if (!ts.isIdentifier(decl.name) || !decl.initializer) continue;
-            if (!MUTATING_HTTP_METHODS.has(decl.name.text)) continue;
-            inspectRouteHandler(ctx, config, mod.relPath, sf, decl.name.text, decl.initializer, decl.name, findings);
+            localDecls.set(decl.name.text, { handlerNode: decl.initializer, locationNode: decl.name });
+            if (hasExportModifier(stmt)) {
+              checkHandler(decl.name.text, decl.initializer, decl.name);
+            }
+          }
+        }
+      }
+
+      for (const stmt of sf.statements) {
+        if (
+          ts.isExportDeclaration(stmt) &&
+          !stmt.moduleSpecifier &&
+          !stmt.isTypeOnly &&
+          stmt.exportClause &&
+          ts.isNamedExports(stmt.exportClause)
+        ) {
+          for (const el of stmt.exportClause.elements) {
+            if (el.isTypeOnly) continue;
+            const localName = el.propertyName?.text ?? el.name.text;
+            const target = localDecls.get(localName);
+            if (target) {
+              checkHandler(el.name.text, target.handlerNode, target.locationNode);
+            }
           }
         }
       }

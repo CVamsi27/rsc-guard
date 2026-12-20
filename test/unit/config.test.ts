@@ -68,6 +68,9 @@ export default function Page({ user }: { user: FullUser }) {
     expect(matchesGlob('legacy/a.ts', 'legacy/**')).toBe(true);
     expect(matchesGlob('lib/app.ts', '**/app/**')).toBe(false);
     expect(matchesGlob('lib/foo.ts', '**/*.js')).toBe(false);
+    expect(matchesGlob('app/a.ts', 'app/?.ts')).toBe(true);
+    expect(matchesGlob('app/ab.ts', 'app/?.ts')).toBe(false);
+    expect(matchesGlob('app/a/b.ts', 'app/?.ts')).toBe(false);
 
     const proj = makeTempProject({
       'rsc-guard.config.json': JSON.stringify({
@@ -116,5 +119,22 @@ describe('configuration and module coverage', () => {
     expect(result.stats.filesScanned).toBe(2);
     expect(result.findings.map(f => f.ruleId)).toEqual(['config/source-maps']);
     expect(scanProject(proj.root, { configOverrides: { includeTests: true } }).stats.filesScanned).toBe(4);
+  });
+
+  it('applies directory exclusions to files explicitly included by tsconfig.json', () => {
+    const proj = makeTempProject({
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { target: 'ES2022', module: 'ESNext' },
+        include: ['src/**/*'],
+      }),
+      'rsc-guard.config.json': JSON.stringify({
+        exclude: ['**/generated'],
+      }),
+      'src/generated/client.ts': 'export const gen = 1;\n',
+      'src/app/page.tsx': 'export default function Page() { return null; }\n',
+    });
+    cleanups.push(proj.cleanup);
+    const result = scanProject(proj.root);
+    expect(result.stats.filesScanned).toBe(1);
   });
 });

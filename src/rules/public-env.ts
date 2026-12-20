@@ -56,6 +56,26 @@ export function runPublicEnvRule(ctx: ProjectContext): Finding[] {
           maybeReport(name, mod.relPath, loc.line, loc.column, `${exprText}['${name}']`);
         }
       } else if (
+        ts.isVariableDeclaration(node) &&
+        ts.isObjectBindingPattern(node.name) &&
+        node.initializer
+      ) {
+        const initText = node.initializer.getText(sf);
+        if (initText === 'process.env' || initText === 'import.meta.env') {
+          for (const el of node.name.elements) {
+            const name = el.propertyName
+              ? ts.isIdentifier(el.propertyName) || ts.isStringLiteral(el.propertyName)
+                ? el.propertyName.text
+                : null
+              : ts.isIdentifier(el.name)
+                ? el.name.text
+                : null;
+            if (!name) continue;
+            const loc = makeLocation(sf, el, mod.relPath);
+            maybeReport(name, mod.relPath, loc.line, loc.column, `${initText}.${name}`);
+          }
+        }
+      } else if (
         isNextConfig &&
         ts.isPropertyAssignment(node) &&
         node.name.getText(sf) === 'env' &&

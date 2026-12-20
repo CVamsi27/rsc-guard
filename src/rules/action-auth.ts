@@ -57,44 +57,85 @@ export function collectServerActions(ctx: ProjectContext): ServerActionTarget[] 
     const sf = mod.sourceFile;
 
     if (mod.hasUseServer) {
+      const localDecls = new Map<string, { node: ts.Node; locationNode: ts.Node; params: readonly ts.ParameterDeclaration[]; wrapperText: string }>();
+      const seenNodes = new Set<ts.Node>();
+
+      const pushAction = (
+        name: string,
+        node: ts.Node,
+        locationNode: ts.Node,
+        params: readonly ts.ParameterDeclaration[],
+        wrapperText: string,
+      ): void => {
+        if (seenNodes.has(node)) return;
+        seenNodes.add(node);
+        actions.push({ mod, name, node, locationNode, params, wrapperText, isInline: false });
+      };
+
       for (const stmt of sf.statements) {
-        if (!hasExportModifier(stmt)) continue;
-        if (ts.isFunctionDeclaration(stmt) && stmt.name && stmt.body) {
-          actions.push({
-            mod,
-            name: stmt.name.text,
+        if (ts.isFunctionDeclaration(stmt) && stmt.body) {
+          const entry = {
             node: stmt,
-            locationNode: stmt.name,
+            locationNode: stmt.name ?? stmt,
             params: stmt.parameters,
             wrapperText: '',
-            isInline: false,
-          });
+          };
+          if (stmt.name) localDecls.set(stmt.name.text, entry);
+          if (hasExportModifier(stmt)) {
+            const name = stmt.name?.text ?? (hasDefaultModifier(stmt) ? 'default' : '');
+            if (name) pushAction(name, entry.node, entry.locationNode, entry.params, entry.wrapperText);
+          }
         } else if (ts.isVariableStatement(stmt)) {
           for (const decl of stmt.declarationList.declarations) {
             if (!ts.isIdentifier(decl.name) || !decl.initializer) continue;
             const init = decl.initializer;
             if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) {
-              actions.push({
-                mod,
-                name: decl.name.text,
+              const entry = {
                 node: init,
                 locationNode: decl.name,
                 params: init.parameters,
                 wrapperText: '',
-                isInline: false,
-              });
+              };
+              localDecls.set(decl.name.text, entry);
+              if (hasExportModifier(stmt)) {
+                pushAction(decl.name.text, entry.node, entry.locationNode, entry.params, entry.wrapperText);
+              }
             } else if (ts.isCallExpression(init)) {
-              // Handle wrapper factories like `authActionClient.schema(...).action(async () => ...)` or `withAuth(async () => ...)`.
               const innerFn = findActionCallback(init);
-              actions.push({
-                mod,
-                name: decl.name.text,
+              const entry = {
                 node: init,
                 locationNode: decl.name,
                 params: innerFn?.parameters ?? [],
                 wrapperText: init.expression.getText(sf),
-                isInline: false,
-              });
+              };
+              localDecls.set(decl.name.text, entry);
+              if (hasExportModifier(stmt)) {
+                pushAction(decl.name.text, entry.node, entry.locationNode, entry.params, entry.wrapperText);
+              }
+            }
+          }
+        }
+      }
+
+      for (const stmt of sf.statements) {
+        if (ts.isExportAssignment(stmt) && !stmt.isExportEquals && ts.isIdentifier(stmt.expression)) {
+          const target = localDecls.get(stmt.expression.text);
+          if (target) {
+            pushAction('default', target.node, target.locationNode, target.params, target.wrapperText);
+          }
+        } else if (
+          ts.isExportDeclaration(stmt) &&
+          !stmt.moduleSpecifier &&
+          !stmt.isTypeOnly &&
+          stmt.exportClause &&
+          ts.isNamedExports(stmt.exportClause)
+        ) {
+          for (const el of stmt.exportClause.elements) {
+            if (el.isTypeOnly) continue;
+            const localName = el.propertyName?.text ?? el.name.text;
+            const target = localDecls.get(localName);
+            if (target) {
+              pushAction(el.name.text, target.node, target.locationNode, target.params, target.wrapperText);
             }
           }
         }
@@ -202,6 +243,11 @@ export function detectMutatingSink(chain: CalleeChainResult, checker?: ts.TypeCh
     const text = extractCalleeText(call.expression) ?? '';
     const leaf = text.split('.').pop() ?? '';
 
+    // `cookies().set(...)` or `cookies().delete(...)`
+    if (/(^|\.)(set|delete)$/.test(text) && text.includes('cookies')) {
+      return text;
+    }
+
     if (MUTATING_METHOD_RE.test(leaf)) {
       const receiver = ts.isPropertyAccessExpression(call.expression)
         ? call.expression.expression
@@ -243,10 +289,6 @@ export function detectMutatingSink(chain: CalleeChainResult, checker?: ts.TypeCh
       }
       if (leaf === 'update' && /^(hash|hmac|cipher|state|ref)$/i.test(text.split('.')[0] ?? '')) {
         continue;
-      }
-      // `cookies().set(...)` or `cookies().delete(...)`
-      if (/(^|\.)(set|delete)$/.test(text) && text.includes('cookies')) {
-        return text;
       }
       return text;
     }
@@ -401,6 +443,11 @@ function getInlineActionName(fn: ts.FunctionLikeDeclarationBase): string {
 function hasExportModifier(node: ts.Node): boolean {
   if (!ts.canHaveModifiers(node)) return false;
   return Boolean(ts.getModifiers(node)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword));
+}
+
+function hasDefaultModifier(node: ts.Node): boolean {
+  if (!ts.canHaveModifiers(node)) return false;
+  return Boolean(ts.getModifiers(node)?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword));
 }
 
 function findEnclosingFunction(node: ts.Node): ts.Node | null {

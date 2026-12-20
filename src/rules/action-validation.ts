@@ -24,7 +24,7 @@ export function runActionValidationRule(ctx: ProjectContext, config: GuardConfig
     if (activeParams.length === 0) continue;
 
     // Recognize schema-builder wrappers (e.g., next-safe-action `.schema(...)` / zsa `.input(...)`).
-    if (action.wrapperText && SCHEMA_WRAPPER_RE.test(action.node.getText(action.mod.sourceFile))) {
+    if (action.wrapperText && SCHEMA_WRAPPER_RE.test(action.wrapperText)) {
       continue;
     }
 

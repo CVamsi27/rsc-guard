@@ -95,28 +95,40 @@ export function runClientBoundaryRule(ctx: ProjectContext): Finding[] {
     const usesT3Env = mod.valueImports.some(
       (i) => i.specifier === '@t3-oss/env-nextjs' || i.specifier === '@t3-oss/env-core',
     );
+    const checkEnvVar = (envName: string, targetNode: ts.Node): void => {
+      if (
+        !envName.startsWith('NEXT_PUBLIC_') &&
+        !SAFE_CLIENT_ENV_VARS.has(envName) &&
+        !isInsideServerWindowGuard(targetNode) &&
+        !(usesT3Env && isInsideCreateEnvRuntimeEnv(targetNode))
+      ) {
+        const loc = makeLocation(sf, targetNode, mod.relPath);
+        const message = `Client-reachable module accesses non-public environment variable "process.env.${envName}" (chain: ${chain.join(' → ')}).`;
+        findings.push({
+          ruleId: 'boundary/server-module-in-client',
+          severity: 'error',
+          message,
+          location: loc,
+          evidence: `process.env.${envName}`,
+          fix: `Keep "${envName}" in server-only code, or prefix with NEXT_PUBLIC_ only if the value is intentionally public.`,
+          chain,
+          fingerprint: makeFingerprint('boundary/server-module-in-client', mod.relPath, loc.line, message),
+        });
+      }
+    };
     const visit = (node: ts.Node): void => {
       if (isProcessEnvAccess(node)) {
         const envName = extractEnvVarName(node);
-        if (
-          envName &&
-          !envName.startsWith('NEXT_PUBLIC_') &&
-          !SAFE_CLIENT_ENV_VARS.has(envName) &&
-          !isInsideServerWindowGuard(node) &&
-          !(usesT3Env && isInsideCreateEnvRuntimeEnv(node))
-        ) {
-          const loc = makeLocation(sf, node, mod.relPath);
-          const message = `Client-reachable module accesses non-public environment variable "process.env.${envName}" (chain: ${chain.join(' → ')}).`;
-          findings.push({
-            ruleId: 'boundary/server-module-in-client',
-            severity: 'error',
-            message,
-            location: loc,
-            evidence: `process.env.${envName}`,
-            fix: `Keep "${envName}" in server-only code, or prefix with NEXT_PUBLIC_ only if the value is intentionally public.`,
-            chain,
-            fingerprint: makeFingerprint('boundary/server-module-in-client', mod.relPath, loc.line, message),
-          });
+        if (envName) checkEnvVar(envName, node);
+      } else if (
+        ts.isVariableDeclaration(node) &&
+        ts.isObjectBindingPattern(node.name) &&
+        node.initializer &&
+        node.initializer.getText(sf) === 'process.env'
+      ) {
+        for (const el of node.name.elements) {
+          const envName = extractBindingEnvName(el);
+          if (envName) checkEnvVar(envName, el);
         }
       }
       ts.forEachChild(node, visit);
@@ -125,6 +137,16 @@ export function runClientBoundaryRule(ctx: ProjectContext): Finding[] {
   }
 
   return findings;
+}
+
+function extractBindingEnvName(el: ts.BindingElement): string | null {
+  if (el.propertyName) {
+    if (ts.isIdentifier(el.propertyName) || ts.isStringLiteral(el.propertyName)) {
+      return el.propertyName.text;
+    }
+    return null;
+  }
+  return ts.isIdentifier(el.name) ? el.name.text : null;
 }
 
 function isProcessEnvAccess(node: ts.Node): node is ts.PropertyAccessExpression | ts.ElementAccessExpression {

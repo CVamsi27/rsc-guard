@@ -156,6 +156,10 @@ export function loadProjectContext(inputRootDir: string, config: GuardConfig): P
   };
 }
 
+function isWithinDir(target: string, root: string): boolean {
+  return target === root || target.startsWith(`${root}${path.sep}`);
+}
+
 function resolveNearestTsconfig(
   filePath: string,
   rootDir: string,
@@ -164,9 +168,15 @@ function resolveNearestTsconfig(
   cacheMap: Map<string, { options: ts.CompilerOptions; cache: ts.ModuleResolutionCache }>,
 ): { options: ts.CompilerOptions; cache: ts.ModuleResolutionCache } {
   let dir = path.dirname(filePath);
-  while (dir.startsWith(rootDir)) {
+  const visitedDirs: string[] = [];
+  const storeAll = (entry: { options: ts.CompilerOptions; cache: ts.ModuleResolutionCache }) => {
+    for (const d of visitedDirs) cacheMap.set(d, entry);
+    return entry;
+  };
+  while (isWithinDir(dir, rootDir)) {
     const cached = cacheMap.get(dir);
-    if (cached) return cached;
+    if (cached) return storeAll(cached);
+    visitedDirs.push(dir);
     const tsconfig = existsSync(path.join(dir, 'tsconfig.json'))
       ? path.join(dir, 'tsconfig.json')
       : existsSync(path.join(dir, 'jsconfig.json'))
@@ -186,8 +196,7 @@ function resolveNearestTsconfig(
           options,
           cache: ts.createModuleResolutionCache(dir, (f) => f, options),
         };
-        cacheMap.set(dir, entry);
-        return entry;
+        return storeAll(entry);
       }
     }
     if (dir === rootDir) break;
@@ -195,7 +204,7 @@ function resolveNearestTsconfig(
     if (parent === dir) break;
     dir = parent;
   }
-  return { options: fallbackOptions, cache: fallbackCache };
+  return storeAll({ options: fallbackOptions, cache: fallbackCache });
 }
 
 function resolveProgramInputs(
@@ -237,7 +246,7 @@ function resolveProgramInputs(
       for (const f of parsed.fileNames) {
         if (!SOURCE_EXT_RE.test(f) || DECLARATION_RE.test(f)) continue;
         const real = safeRealpath(f);
-        if (!real.startsWith(rootDir)) continue;
+        if (!isWithinDir(real, rootDir)) continue;
         const rel = toPosixRel(rootDir, real);
         if (isExcludedRel(rel, config)) continue;
         discovered.add(real);
@@ -286,7 +295,15 @@ function isExcludedRel(relPosix: string, config: GuardConfig): boolean {
   const parts = relPosix.split('/');
   if (parts.some((p) => SKIP_DIRS.has(p))) return true;
   if (!config.includeTests && TEST_FILE_RE.test(relPosix)) return true;
-  return config.exclude.some((pat) => matchesGlob(relPosix, pat));
+  if (config.exclude.some((pat) => matchesGlob(relPosix, pat))) return true;
+  // Also match parent directory prefixes so tsconfig-included files obey
+  // directory exclusions (e.g. `**/generated`) identically to walkSourceFiles.
+  let prefix = '';
+  for (let i = 0; i < parts.length - 1; i++) {
+    prefix = prefix ? `${prefix}/${parts[i]}` : parts[i]!;
+    if (config.exclude.some((pat) => matchesGlob(prefix, pat))) return true;
+  }
+  return false;
 }
 
 function hasLeadingDirective(statements: ts.NodeArray<ts.Statement>, directive: string): boolean {

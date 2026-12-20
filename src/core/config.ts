@@ -106,6 +106,7 @@ export function matchesGlob(relPosix: string, pattern: string): boolean {
   if (!normPattern) return false;
   const escaped = normPattern
     .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\?/g, '[^/]')
     .replace(/\*\*/g, '___DOUBLE_STAR___')
     .replace(/\*/g, '[^/]*')
     .replace(/___DOUBLE_STAR___\//g, '(?:.*/)?')

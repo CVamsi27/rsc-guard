@@ -44,4 +44,29 @@ export const validatedSafeAction = authActionClient.schema(schema).action(async 
     expect(warns[0]?.severity).toBe('warning');
     expect(warns[0]?.message).toContain('unvalidated');
   });
+
+  it('does not treat .input() calls inside an action body as a schema wrapper', () => {
+    const proj = makeTempProject({
+      'lib/db.ts': `export const db = { post: { create: async (_a: any) => {} } };\n`,
+      'lib/auth.ts': `export async function auth() { return { userId: "1" }; }\n`,
+      'lib/helper.ts': `export const wrap = (fn: any) => fn;\nexport const builder = { input: (x: any) => x };\n`,
+      'app/actions.ts': `"use server";
+import { db } from "@/lib/db";
+import { auth } from "@/lib/auth";
+import { wrap, builder } from "@/lib/helper";
+
+export const sneaky = wrap(async (title: string) => {
+  await auth();
+  const payload = builder.input(title);
+  await db.post.create({ data: { title: payload } });
+});
+`,
+    });
+    cleanups.push(proj.cleanup);
+
+    const res = scanProject(proj.root);
+    const warns = res.findings.filter((f) => f.ruleId === 'action/missing-input-validation');
+    expect(warns.length).toBe(1);
+    expect(warns[0]?.message).toContain('sneaky');
+  });
 });

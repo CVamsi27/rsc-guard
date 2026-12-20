@@ -170,4 +170,40 @@ export async function checkSlug(slug: string, response: { destroy: () => void })
     const res = scanProject(proj.root);
     expect(res.findings).toEqual([]);
   });
+
+  it('detects default-exported, re-exported, and cookies().set() server actions', () => {
+    const proj = makeTempProject({
+      'lib/db.ts': `export const db = { post: { delete: async (_a: any) => {} } };\n`,
+      'lib/cookies.ts': `export function cookies() { return { set: (_k: string, _v: string) => {} }; }\n`,
+      'app/default-anon.ts': `"use server";
+import { db } from "@/lib/db";
+export default async function (id: string) {
+  await db.post.delete({ where: { id } });
+}
+`,
+      'app/default-named.ts': `"use server";
+import { db } from "@/lib/db";
+async function removeOne(id: string) {
+  await db.post.delete({ where: { id } });
+}
+export default removeOne;
+`,
+      'app/reexported.ts': `"use server";
+import { cookies } from "@/lib/cookies";
+async function setSessionCookie() {
+  cookies().set("sid", "123");
+}
+export { setSessionCookie as updateCookie };
+`,
+    });
+    cleanups.push(proj.cleanup);
+
+    const res = scanProject(proj.root);
+    const missingAuth = res.findings.filter((f) => f.ruleId === 'action/missing-auth');
+    expect(missingAuth.map((f) => f.location.file).sort()).toEqual([
+      'app/default-anon.ts',
+      'app/default-named.ts',
+      'app/reexported.ts',
+    ]);
+  });
 });
