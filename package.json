@@ -1,6 +1,6 @@
 {
   "name": "@veillelabs/rsc-guard",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Type-aware Next.js App Router, React Server Components, and Server Actions security gate with SARIF 2.1.0 output.",
   "homepage": "https://github.com/CVamsi27/rsc-guard#readme",
   "bugs": {

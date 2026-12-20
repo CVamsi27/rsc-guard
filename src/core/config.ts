@@ -76,6 +76,8 @@ export function matchesGlob(relPosix: string, pattern: string): boolean {
     .replace(/[.+^${}()|[\]\\]/g, '\\$&')
     .replace(/\*\*/g, '___DOUBLE_STAR___')
     .replace(/\*/g, '[^/]*')
+    .replace(/___DOUBLE_STAR___\//g, '(?:.*/)?')
+    .replace(/\/___DOUBLE_STAR___/g, '(?:/.*)?')
     .replace(/___DOUBLE_STAR___/g, '.*');
   const re = new RegExp(`^${escaped}$`);
   return re.test(relPosix) || relPosix.startsWith(`${normPattern.replace(/\/+$/, '')}/`);
