@@ -60,7 +60,7 @@ export function formatMarkdown(result: ScanResult): string {
   lines.push('| --- | --- | --- | --- |');
   for (const f of result.findings) {
     const loc = `\`${f.location.file}:${f.location.line}\``;
-    const msg = f.message.replace(/\|/g, '\\|');
+    const msg = f.message.replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
     lines.push(`| \`${f.severity}\` | \`${f.ruleId}\` | ${loc} | ${msg} |`);
   }
 

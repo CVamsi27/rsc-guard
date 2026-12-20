@@ -8,13 +8,13 @@ Unlike regex linters, `rsc-guard` runs the real TypeScript compiler (`ts.createP
 
 ```bash
 # Scan the current Next.js project
-npx rsc-guard scan
+npx @veillelabs/rsc-guard scan
 
 # Scan a directory and output SARIF 2.1.0 for GitHub Code Scanning
-npx rsc-guard scan . --format sarif > rsc-guard.sarif
+npx @veillelabs/rsc-guard scan . --format sarif > rsc-guard.sarif
 
 # List all rules and default severities
-npx rsc-guard rules
+npx @veillelabs/rsc-guard rules
 ```
 
 ## CLI Flags
@@ -45,7 +45,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npx rsc-guard scan . --format sarif > rsc-guard.sarif
+      - run: npx @veillelabs/rsc-guard scan . --format sarif > rsc-guard.sarif
       - uses: github/codeql-action/upload-sarif@v3
         if: always()
         with:
