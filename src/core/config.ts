@@ -1,7 +1,39 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
-import { DEFAULT_CONFIG, type GuardConfig, type RuleId, type RuleLevel } from './types.js';
+import { DEFAULT_CONFIG, RULE_DEFINITIONS, type GuardConfig, type RuleId, type RuleLevel } from './types.js';
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseConfig(raw: string, configPath: string): Partial<GuardConfig> {
+  const config: unknown = JSON.parse(raw);
+  if (!isRecord(config)) throw new Error(`Expected an object in ${configPath}.`);
+
+  for (const [key, value] of Object.entries(config)) {
+    if (key === '$schema') continue;
+    if (!Object.hasOwn(DEFAULT_CONFIG, key)) {
+      throw new Error(`Unknown setting "${key}" in ${configPath}.`);
+    }
+    if (key === 'rules') {
+      if (!isRecord(value)) throw new Error(`Expected rules to be an object in ${configPath}.`);
+      for (const [id, level] of Object.entries(value)) {
+        if (!RULE_DEFINITIONS.some((rule) => rule.id === id)) {
+          throw new Error(`Unknown rule "${id}" in ${configPath}.`);
+        }
+        if (level !== 'off' && level !== 'warning' && level !== 'error') {
+          throw new Error(`Invalid level for "${id}" in ${configPath}. Use off, warning or error.`);
+        }
+      }
+    } else if (key === 'includeTests') {
+      if (typeof value !== 'boolean') throw new Error(`Expected includeTests to be boolean in ${configPath}.`);
+    } else if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) {
+      throw new Error(`Expected "${key}" to be an array of strings in ${configPath}.`);
+    }
+  }
+  return config;
+}
 
 export function loadConfig(rootDir: string, explicitPath?: string, overrides?: Partial<GuardConfig>): GuardConfig {
   const configPath = explicitPath
@@ -11,7 +43,7 @@ export function loadConfig(rootDir: string, explicitPath?: string, overrides?: P
   let parsed: Partial<GuardConfig> = {};
   if (existsSync(configPath)) {
     const raw = readFileSync(configPath, 'utf8');
-    parsed = JSON.parse(raw) as Partial<GuardConfig>;
+    parsed = parseConfig(raw, configPath);
   } else if (explicitPath) {
     throw new Error(`Config file not found: ${configPath}`);
   }

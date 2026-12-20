@@ -3,6 +3,7 @@ import {
   collectCalleeChain,
   makeFingerprint,
   makeLocation,
+  NEXT_CONFIG_RE,
   type ProjectContext,
 } from '../core/graph.js';
 import type { Finding, GuardConfig } from '../core/types.js';
@@ -11,8 +12,6 @@ import { detectMutatingSink, hasAuthGuard } from './action-auth.js';
 const MUTATING_HTTP_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const PUBLIC_ROUTE_RE =
   /(^|\/)api\/(auth|login|logout|signin|signout|signup|register|health|healthz|ready|ping|og|csp-report)(\/|$)/i;
-
-const NEXT_CONFIG_RE = /(^|\/)next\.config\.(js|mjs|ts|cjs)$/;
 
 export function runRouteAndConfigRules(ctx: ProjectContext, config: GuardConfig): Finding[] {
   const findings: Finding[] = [];

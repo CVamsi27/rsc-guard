@@ -65,11 +65,14 @@ jobs:
 
 ## Configuration & Suppressions
 
-Create `rsc-guard.config.json` in your project root (all fields optional):
+Scan a directory containing JavaScript or TypeScript sources. The scanner includes `.mts` and `.cts` files, skips declaration files, and excludes test files unless you pass `--include-tests` or set `includeTests` to `true`.
+
+Create `rsc-guard.config.json` in your project root. All fields are optional. Use arrays of strings for paths, helper names and field names. Rule levels are `off`, `warning` and `error`. Invalid values, unknown settings and unknown rule IDs stop the scan with exit code 2. An optional `$schema` entry is ignored.
 
 ```json
 {
   "exclude": ["legacy/**"],
+  "includeTests": false,
   "authFunctions": ["ensureTenantAccess"],
   "validationFunctions": ["parsePayload"],
   "sensitiveFields": ["internalSecret"],

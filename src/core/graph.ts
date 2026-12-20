@@ -51,13 +51,16 @@ const SKIP_DIRS = new Set([
   '.vercel',
 ]);
 
-const SOURCE_EXT_RE = /\.(ts|tsx|js|jsx|mjs|cjs)$/;
-const TEST_FILE_RE = /(\.(test|spec)\.(ts|tsx|js|jsx|mjs|cjs)|(^|\/)__tests__\/)/;
-const ROUTE_HANDLER_RE = /(^|\/)(src\/)?app\/(.*\/)?route\.(ts|tsx|js|jsx|mjs)$/;
-const MIDDLEWARE_RE = /(^|\/)(src\/)?(middleware|proxy)\.(ts|js|mjs)$/;
+const SOURCE_EXT_RE = /\.(tsx?|jsx?|[mc][jt]s)$/;
+const DECLARATION_RE = /\.d\.[mc]?ts$/;
+export const NEXT_CONFIG_RE = /(^|\/)next\.config\.[mc]?[jt]s$/;
+const TEST_FILE_RE = /(\.(test|spec)\.(tsx?|jsx?|[mc][jt]s)|(^|\/)__tests__\/)/;
+const ROUTE_HANDLER_RE = /(^|\/)(src\/)?app\/(.*\/)?route\.(tsx?|jsx?|[mc][jt]s)$/;
+const MIDDLEWARE_RE = /(^|\/)(src\/)?(middleware|proxy)\.[mc]?[jt]s$/;
 
 export function loadProjectContext(inputRootDir: string, config: GuardConfig): ProjectContext {
   const rootDir = realpathSync(inputRootDir);
+  if (!statSync(rootDir).isDirectory()) throw new Error(`Expected a project directory: ${inputRootDir}`);
   const { compilerOptions, fileNames } = resolveProgramInputs(rootDir, config);
   const host = ts.createCompilerHost(compilerOptions);
   const origGetSourceFile = host.getSourceFile.bind(host);
@@ -232,7 +235,7 @@ function resolveProgramInputs(
         jsx: parsed.options.jsx ?? ts.JsxEmit.Preserve,
       };
       for (const f of parsed.fileNames) {
-        if (!SOURCE_EXT_RE.test(f) || f.endsWith('.d.ts')) continue;
+        if (!SOURCE_EXT_RE.test(f) || DECLARATION_RE.test(f)) continue;
         const real = safeRealpath(f);
         if (!real.startsWith(rootDir)) continue;
         const rel = toPosixRel(rootDir, real);
@@ -270,7 +273,7 @@ function walkSourceFiles(
       const relDir = toPosixRel(rootDir, full);
       if (config.exclude.some((pat) => matchesGlob(relDir, pat))) continue;
       walkSourceFiles(rootDir, full, config, out);
-    } else if (entry.isFile() && SOURCE_EXT_RE.test(entry.name) && !entry.name.endsWith('.d.ts')) {
+    } else if (entry.isFile() && SOURCE_EXT_RE.test(entry.name) && !DECLARATION_RE.test(entry.name)) {
       const real = safeRealpath(full);
       const rel = toPosixRel(rootDir, real);
       if (isExcludedRel(rel, config)) continue;

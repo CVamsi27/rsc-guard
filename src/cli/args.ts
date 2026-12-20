@@ -78,6 +78,7 @@ export function parseArgs(argv: readonly string[], cwd: string): ParsedCommand {
     }
     if (arg.startsWith('--config=')) {
       configPath = arg.slice('--config='.length);
+      if (!configPath.trim()) throw new Error('Flag "--config" requires a path.');
       continue;
     }
     if (arg.startsWith('-')) {
@@ -96,7 +97,7 @@ export function parseArgs(argv: readonly string[], cwd: string): ParsedCommand {
 
 function requireValue(argv: readonly string[], index: number, flag: string): string {
   const val = argv[index];
-  if (val === undefined || val.startsWith('-')) {
+  if (val === undefined || !val.trim() || val.startsWith('-')) {
     throw new Error(`Flag "${flag}" requires a value.`);
   }
   return val;

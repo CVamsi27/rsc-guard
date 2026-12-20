@@ -83,3 +83,38 @@ export default function Page({ user }: { user: FullUser }) {
     expect(res.stats.filesScanned).toBe(1);
   });
 });
+
+describe('configuration and module coverage', () => {
+  it.each([
+    [{ rules: { 'config/source-maps': 'warn' } }, 'config/source-maps'],
+    [{ rules: { 'config/source-map': 'off' } }, 'config/source-map'],
+    [{ rules: [] }, 'rules'],
+    [{ exclude: '**/*.ts' }, 'exclude'],
+    [{ sensitiveFields: ['field', 42] }, 'sensitiveFields'],
+    [{ includeTests: 'false' }, 'includeTests'],
+    [{ excludes: ['legacy/**'] }, 'excludes'],
+  ] as const)('rejects invalid settings %j before scanning', (config, key) => {
+    const proj = makeTempProject({
+      'rsc-guard.config.json': JSON.stringify(config),
+      'next.config.ts': 'export default { productionBrowserSourceMaps: true };',
+    });
+    cleanups.push(proj.cleanup);
+    expect(() => scanProject(proj.root)).toThrow(key);
+  });
+
+  it('discovers .mts and .cts sources, excludes declarations and honors test opt-in', () => {
+    const proj = makeTempProject({
+      'next.config.mts': 'export default { productionBrowserSourceMaps: true };',
+      'lib/format.cts': 'export const format = 1;',
+      'lib/format.test.cts': 'export {};',
+      'lib/other.spec.mts': 'export {};',
+      'lib/schema.d.mts': 'export declare const a: string;',
+      'lib/types.d.cts': 'export declare const b: string;',
+    });
+    cleanups.push(proj.cleanup);
+    const result = scanProject(proj.root);
+    expect(result.stats.filesScanned).toBe(2);
+    expect(result.findings.map(f => f.ruleId)).toEqual(['config/source-maps']);
+    expect(scanProject(proj.root, { configOverrides: { includeTests: true } }).stats.filesScanned).toBe(4);
+  });
+});
