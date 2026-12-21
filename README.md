@@ -83,7 +83,9 @@ Create `rsc-guard.config.json` in your project root. All fields are optional. Us
 }
 ```
 
-Suppress an individual finding with a reason:
+Directory exclusions such as `**/generated/` and `**/generated` match the same folders at the root and in nested projects.
+
+Use a comment on the same line or a next-line comment to suppress an individual finding. RSC Guard recognizes JSX comments and ignores directive text inside strings or rendered JSX text.
 
 ```ts
 // rsc-guard-ignore-next-line action/missing-auth: public lead capture form

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { matchesGlob } from '../../src/core/config.js';
+import ts from 'typescript';
+import { isSuppressed, matchesGlob } from '../../src/core/config.js';
 import { scanProject } from '../../src/rules/index.js';
 import { makeTempProject } from './helpers.js';
 
@@ -9,6 +10,50 @@ afterEach(() => {
 });
 
 describe('config and inline suppressions', () => {
+  it('distinguishes JSX text from JSX comments and trailing comments', () => {
+    const source = ts.createSourceFile('page.tsx', [
+      'const text = <div>// rsc-guard-ignore all</div>;',
+      'const block = <div>/* rsc-guard-ignore all */</div>;',
+      'const comment = <div>{/* rsc-guard-ignore all */}</div>;',
+      'const x = 1; // rsc-guard-ignore all',
+    ].join('\n'), ts.ScriptTarget.ESNext, true);
+    expect([1, 2, 3, 4].map(line => isSuppressed(source, line, 'config/source-maps')))
+      .toEqual([false, false, true, true]);
+  });
+
+  it('respects a leading suppression after a license and blank lines', () => {
+    const project = makeTempProject({
+      'next.config.ts': [
+        '/* License */', '',
+        '// rsc-guard-ignore-next-line config/source-maps',
+        'export default { productionBrowserSourceMaps: true };',
+      ].join('\r\n'),
+    });
+    cleanups.push(project.cleanup);
+    expect(scanProject(project.root).stats.suppressedCount).toBe(1);
+  });
+
+  it('keeps findings when a string literal contains a directive', () => {
+    const project = makeTempProject({
+      'next.config.ts': 'export default { label: "// rsc-guard-ignore config/source-maps", productionBrowserSourceMaps: true };',
+    });
+    cleanups.push(project.cleanup);
+    const result = scanProject(project.root);
+    expect(result.findings.map(f => f.ruleId)).toEqual(['config/source-maps']);
+    expect(result.stats.suppressedCount).toBe(0);
+  });
+
+  it('matches trailing slashes on wildcard directory exclusions', () => {
+    const project = makeTempProject({
+      'rsc-guard.config.json': JSON.stringify({ exclude: ['**/generated/'] }),
+      'generated/root.ts': 'export {};',
+      'src/generated/data.ts': 'export {};',
+      'src/generated-extra/keep.ts': 'export {};',
+    });
+    cleanups.push(project.cleanup);
+    expect(scanProject(project.root).stats.filesScanned).toBe(1);
+  });
+
   it('supports rsc-guard.config.json rule overrides and inline ignore comments including JSX', () => {
     const proj = makeTempProject({
       'rsc-guard.config.json': JSON.stringify({
