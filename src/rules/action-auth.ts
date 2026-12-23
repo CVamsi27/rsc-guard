@@ -2,6 +2,7 @@ import ts from 'typescript';
 import {
   collectCalleeChain,
   extractCalleeText,
+  isServerRoot,
   makeFingerprint,
   makeLocation,
   type CalleeChainResult,
@@ -190,6 +191,11 @@ export function runActionAuthRules(ctx: ProjectContext, config: GuardConfig): Fi
   // Rule 2: `action/supabase-get-session` across server code (Server Actions, Route Handlers, Server Components).
   for (const mod of ctx.modules.values()) {
     if (mod.hasUseClient) continue;
+    // Only code that can actually run on the server is in scope: the module is a server
+    // root itself, or a server root reaches it through value imports. A shared module
+    // that only client code imports (e.g. a browser-only auth store with no 'use client'
+    // directive) is not server code, and `getSession()` there is the documented pattern.
+    if (!isServerRoot(mod) && !ctx.serverReachableFiles.has(mod.filePath)) continue;
     const sf = mod.sourceFile;
     checkSupabaseGetSession(mod, sf, ctx, findings);
   }

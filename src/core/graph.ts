@@ -36,6 +36,8 @@ export interface ProjectContext {
   modulesByRel: Map<string, ModuleInfo>;
   /** Maps a client-reachable filePath to the shortest POSIX relPath import chain from a `'use client'` module. */
   clientReachableFiles: Map<string, string[]>;
+  /** Maps a server-reachable filePath to the shortest POSIX relPath import chain from a server root. */
+  serverReachableFiles: Map<string, string[]>;
   projectFiles: string[];
 }
 
@@ -143,6 +145,7 @@ export function loadProjectContext(inputRootDir: string, config: GuardConfig): P
   }
 
   const clientReachableFiles = computeClientReachability(modules);
+  const serverReachableFiles = computeServerReachability(modules);
 
   return {
     rootDir,
@@ -152,6 +155,7 @@ export function loadProjectContext(inputRootDir: string, config: GuardConfig): P
     modules,
     modulesByRel,
     clientReachableFiles,
+    serverReachableFiles,
     projectFiles: [...modules.keys()].sort(),
   };
 }
@@ -506,6 +510,53 @@ function computeClientReachability(modules: Map<string, ModuleInfo>): Map<string
       if (!targetMod) continue;
       // CRITICAL: Next.js compiles imports of `'use server'` modules from client code into RPC proxies.
       if (targetMod.hasUseServer) continue;
+      if (reachable.has(targetMod.filePath)) continue;
+      const nextChain = [...chain, targetMod.relPath];
+      reachable.set(targetMod.filePath, nextChain);
+      queue.push({ file: targetMod.filePath, chain: nextChain });
+    }
+  }
+
+  return reachable;
+}
+
+/**
+ * A module is a server root when its own body is server code: an App Router route
+ * handler, a `'use server'` module, or a module that declares an inline `'use server'`
+ * action. Everything else is only server code when a server root reaches it.
+ */
+export function isServerRoot(mod: ModuleInfo): boolean {
+  return mod.isRouteHandler || mod.hasUseServer || mod.inlineServerActions.length > 0;
+}
+
+function computeServerReachability(modules: Map<string, ModuleInfo>): Map<string, string[]> {
+  const reachable = new Map<string, string[]>();
+  const queue: Array<{ file: string; chain: string[] }> = [];
+
+  for (const mod of modules.values()) {
+    if (isServerRoot(mod)) {
+      const chain = [mod.relPath];
+      reachable.set(mod.filePath, chain);
+      queue.push({ file: mod.filePath, chain });
+    }
+  }
+
+  while (queue.length > 0) {
+    const { file, chain } = queue.shift()!;
+    const mod = modules.get(file);
+    if (!mod) continue;
+
+    for (const imp of mod.valueImports) {
+      if (!imp.targetFile) continue;
+      const targetMod = modules.get(imp.targetFile);
+      if (!targetMod) continue;
+      // Mirror of the client BFS caveat: a `'use server'` module crosses the boundary
+      // as an RPC proxy, and it is a server root in its own right, so its own imports
+      // are already covered by the entry seeded above.
+      if (targetMod.hasUseServer) continue;
+      // The client boundary cuts the other way: a `'use client'` module (and only what
+      // it reaches) is browser code, never server code.
+      if (targetMod.hasUseClient) continue;
       if (reachable.has(targetMod.filePath)) continue;
       const nextChain = [...chain, targetMod.relPath];
       reachable.set(targetMod.filePath, nextChain);

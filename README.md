@@ -56,7 +56,7 @@ jobs:
 
 - **`rsc/prop-over-serialization`** (`error`) — catches full ORM/user records containing `passwordHash`, `accessToken`, `apiKey`, `ssn`, etc. passed to `'use client'` components even when the child prop type is narrowed.
 - **`action/missing-auth`** (`error`) — catches mutating `'use server'` actions without an auth check (supports NextAuth/Auth.js, Clerk, Better Auth, Lucia, Supabase `getUser`, Kinde, Iron Session, `next-safe-action` factories, and custom helpers up to depth 4).
-- **`action/supabase-get-session`** (`error`) — catches server code calling `.auth.getSession()` without `.auth.getUser()` / `.auth.getClaims()`.
+- **`action/supabase-get-session`** (`error`) — catches server code calling `.auth.getSession()` without `.auth.getUser()` / `.auth.getClaims()`. "Server code" means route handlers, `'use server'` modules, and modules with inline server actions, plus the modules they import — browser-only modules are out of scope.
 - **`action/missing-input-validation`** (`warning`) — warns on parameterized mutating Server Actions without schema validation.
 - **`boundary/server-module-in-client`** (`error`) — traces transitive value imports from `'use client'` to `server-only`, DB/server SDKs, or non-public `process.env.*` (ignoring type-only imports and stopping at `'use server'` RPC boundaries).
 - **`boundary/public-env-secret`** (`error`) — catches secret-looking `NEXT_PUBLIC_*` / `VITE_*` variable names in code, `next.config.*`, and `.env*` files (never prints values).

@@ -17,7 +17,7 @@
 | --- | --- | --- |
 | `rsc/prop-over-serialization` | `error` | Server Component passing a resolved type containing sensitive fields (e.g. `passwordHash`, `accessToken`, `apiKey`, `ssn`) into a `'use client'` component — even when the child prop type is narrowed! |
 | `action/missing-auth` | `error` | `'use server'` action reaching a mutating sink (DB write, FS write, email, cookie set, billing mutation) without reaching an auth guard within depth 4. |
-| `action/supabase-get-session` | `error` | Server code calling `.auth.getSession()` without `.auth.getUser()` or `.auth.getClaims()`. |
+| `action/supabase-get-session` | `error` | Server-reachable code (route handlers, `'use server'` modules, modules with inline server actions, and the modules they import) calling `.auth.getSession()` without `.auth.getUser()` or `.auth.getClaims()`. |
 | `action/missing-input-validation` | `warning` | Parameterized `'use server'` action performing mutations without schema validation (`zod`, `valibot`, `yup`, `next-safe-action`, etc.). |
 | `boundary/server-module-in-client` | `error` | Transitive value import of `server-only`, server DB/SDK packages, or non-public `process.env.*` reachable from `'use client'` (stopping at `'use server'` RPC edges). |
 | `boundary/public-env-secret` | `error` | `NEXT_PUBLIC_*` / `VITE_*` variable names containing secret indicators in source code, `next.config.*`, or `.env*` variable names (never printing values). |
