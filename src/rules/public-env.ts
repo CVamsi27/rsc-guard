@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
-import { makeFingerprint, makeLocation, type ProjectContext } from '../core/graph.js';
+import { makeFingerprint, makeLocation, NEXT_CONFIG_RE, type ProjectContext } from '../core/graph.js';
 import type { Finding } from '../core/types.js';
 
 const PUBLIC_PREFIX_RE = /^(NEXT_PUBLIC_|VITE_)/;
@@ -39,7 +39,7 @@ export function runPublicEnvRule(ctx: ProjectContext): Finding[] {
   // 1. Source files: `process.env.NEXT_PUBLIC_*`, `import.meta.env.VITE_*`, and `next.config.*` `env: {}`.
   for (const mod of ctx.modules.values()) {
     const sf = mod.sourceFile;
-    const isNextConfig = /(^|\/)next\.config\.(js|mjs|ts|cjs)$/.test(mod.relPath);
+    const isNextConfig = NEXT_CONFIG_RE.test(mod.relPath);
     const visit = (node: ts.Node): void => {
       if (ts.isPropertyAccessExpression(node)) {
         const exprText = node.expression.getText(sf);
@@ -54,6 +54,26 @@ export function runPublicEnvRule(ctx: ProjectContext): Finding[] {
           const name = node.argumentExpression.text;
           const loc = makeLocation(sf, node, mod.relPath);
           maybeReport(name, mod.relPath, loc.line, loc.column, `${exprText}['${name}']`);
+        }
+      } else if (
+        ts.isVariableDeclaration(node) &&
+        ts.isObjectBindingPattern(node.name) &&
+        node.initializer
+      ) {
+        const initText = node.initializer.getText(sf);
+        if (initText === 'process.env' || initText === 'import.meta.env') {
+          for (const el of node.name.elements) {
+            const name = el.propertyName
+              ? ts.isIdentifier(el.propertyName) || ts.isStringLiteral(el.propertyName)
+                ? el.propertyName.text
+                : null
+              : ts.isIdentifier(el.name)
+                ? el.name.text
+                : null;
+            if (!name) continue;
+            const loc = makeLocation(sf, el, mod.relPath);
+            maybeReport(name, mod.relPath, loc.line, loc.column, `${initText}.${name}`);
+          }
         }
       } else if (
         isNextConfig &&

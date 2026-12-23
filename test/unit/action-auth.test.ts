@@ -170,4 +170,167 @@ export async function checkSlug(slug: string, response: { destroy: () => void })
     const res = scanProject(proj.root);
     expect(res.findings).toEqual([]);
   });
+
+  it('detects default-exported, re-exported, and cookies().set() server actions', () => {
+    const proj = makeTempProject({
+      'lib/db.ts': `export const db = { post: { delete: async (_a: any) => {} } };\n`,
+      'lib/cookies.ts': `export function cookies() { return { set: (_k: string, _v: string) => {} }; }\n`,
+      'app/default-anon.ts': `"use server";
+import { db } from "@/lib/db";
+export default async function (id: string) {
+  await db.post.delete({ where: { id } });
+}
+`,
+      'app/default-named.ts': `"use server";
+import { db } from "@/lib/db";
+async function removeOne(id: string) {
+  await db.post.delete({ where: { id } });
+}
+export default removeOne;
+`,
+      'app/reexported.ts': `"use server";
+import { cookies } from "@/lib/cookies";
+async function setSessionCookie() {
+  cookies().set("sid", "123");
+}
+export { setSessionCookie as updateCookie };
+`,
+    });
+    cleanups.push(proj.cleanup);
+
+    const res = scanProject(proj.root);
+    const missingAuth = res.findings.filter((f) => f.ruleId === 'action/missing-auth');
+    expect(missingAuth.map((f) => f.location.file).sort()).toEqual([
+      'app/default-anon.ts',
+      'app/default-named.ts',
+      'app/reexported.ts',
+    ]);
+  });
+});
+
+describe('action/supabase-get-session server reachability', () => {
+  const supabaseModule = `export const supabase = { auth: { getSession: async () => ({}), getUser: async () => ({}) } };\n`;
+
+  it('still flags a route handler that calls auth.getSession()', () => {
+    const proj = makeTempProject({
+      'lib/supabase.ts': supabaseModule,
+      'app/api/session/route.ts': `import { supabase } from "@/lib/supabase";
+export async function GET() {
+  const { data } = await supabase.auth.getSession();
+  return Response.json({ id: data.session?.user.id });
+}
+`,
+    });
+    cleanups.push(proj.cleanup);
+
+    const res = scanProject(proj.root);
+    const supa = res.findings.filter((f) => f.ruleId === 'action/supabase-get-session');
+    expect(supa.length).toBe(1);
+    expect(supa[0]?.location.file).toBe('app/api/session/route.ts');
+  });
+
+  it('does not flag a shared client-only module that has no "use client" directive', () => {
+    const proj = makeTempProject({
+      'lib/supabase.ts': supabaseModule,
+      'lib/auth-store.ts': `import { supabase } from "@/lib/supabase";
+export function useAuth() {
+  return supabase.auth.getSession();
+}
+`,
+      'components/auth-button.tsx': `"use client";
+import { useAuth } from "@/lib/auth-store";
+export function AuthButton() {
+  const session = useAuth();
+  return <button>{String(session)}</button>;
+}
+`,
+    });
+    cleanups.push(proj.cleanup);
+
+    const res = scanProject(proj.root);
+    expect(res.findings.filter((f) => f.ruleId === 'action/supabase-get-session')).toEqual([]);
+  });
+
+  it('still flags a shared module that a route handler reaches, even when client code imports it too', () => {
+    const proj = makeTempProject({
+      'lib/supabase.ts': supabaseModule,
+      'lib/session.ts': `import { supabase } from "@/lib/supabase";
+export async function readSession() {
+  const { data } = await supabase.auth.getSession();
+  return data.session;
+}
+`,
+      'components/user-badge.tsx': `"use client";
+import { readSession } from "@/lib/session";
+export function UserBadge() {
+  return <span>{String(readSession)}</span>;
+}
+`,
+      'app/api/session/route.ts': `import { readSession } from "@/lib/session";
+export async function GET() {
+  const session = await readSession();
+  return Response.json({ id: session?.user.id });
+}
+`,
+    });
+    cleanups.push(proj.cleanup);
+
+    const res = scanProject(proj.root);
+    const supa = res.findings.filter((f) => f.ruleId === 'action/supabase-get-session');
+    expect(supa.length).toBe(1);
+    expect(supa[0]?.location.file).toBe('lib/session.ts');
+  });
+
+  it('keeps the getUser()/getClaims() exemption for server-reachable code', () => {
+    const proj = makeTempProject({
+      'lib/supabase.ts': supabaseModule,
+      'app/api/session/route.ts': `import { supabase } from "@/lib/supabase";
+export async function GET() {
+  const { data } = await supabase.auth.getSession();
+  const { data: claims } = await supabase.auth.getClaims();
+  return Response.json({ id: data.session?.user.id, claims });
+}
+`,
+    });
+    cleanups.push(proj.cleanup);
+
+    const res = scanProject(proj.root);
+    expect(res.findings.filter((f) => f.ruleId === 'action/supabase-get-session')).toEqual([]);
+  });
+
+  it('still flags server actions that client code reaches (RPC proxy) with action/missing-auth', () => {
+    const proj = makeTempProject({
+      'lib/db.ts': `export const db = { post: { delete: async (_a: any) => {} } };\n`,
+      'lib/shared-actions.tsx': `import { db } from "@/lib/db";
+export function SharedWidget() {
+  async function removePost(id: string) {
+    "use server";
+    await db.post.delete({ where: { id } });
+  }
+  return <button onClick={() => removePost("1")}>remove</button>;
+}
+`,
+      'lib/server-actions.ts': `"use server";
+import { db } from "@/lib/db";
+export async function deletePost(id: string) {
+  await db.post.delete({ where: { id } });
+}
+`,
+      'components/widget.tsx': `"use client";
+import { SharedWidget } from "@/lib/shared-actions";
+import { deletePost } from "@/lib/server-actions";
+export function Widget() {
+  return <SharedWidget onDelete={() => deletePost("1")} />;
+}
+`,
+    });
+    cleanups.push(proj.cleanup);
+
+    const res = scanProject(proj.root);
+    const missingAuth = res.findings.filter((f) => f.ruleId === 'action/missing-auth');
+    expect(missingAuth.map((f) => f.location.file).sort()).toEqual([
+      'lib/server-actions.ts',
+      'lib/shared-actions.tsx',
+    ]);
+  });
 });

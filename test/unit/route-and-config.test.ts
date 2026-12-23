@@ -46,4 +46,29 @@ export async function POST(req: Request) {
     expect(cfgHits.length).toBe(1);
     expect(cfgHits[0]?.severity).toBe('warning');
   });
+
+  it('flags re-exported mutating route handlers (export { POST } and export { fn as DELETE })', () => {
+    const proj = makeTempProject({
+      'lib/db.ts': `export const db = { item: { create: async (_a: any) => {}, delete: async (_a: any) => {} } };\n`,
+      'app/api/reexp/route.ts': `import { db } from "@/lib/db";
+async function POST(req: Request) {
+  await db.item.create({ data: await req.json() });
+  return Response.json({ ok: true });
+}
+const remove = async () => {
+  await db.item.delete({});
+  return Response.json({ ok: true });
+};
+export { POST, remove as DELETE };
+`,
+    });
+    cleanups.push(proj.cleanup);
+
+    const res = scanProject(proj.root);
+    const routeHits = res.findings.filter((f) => f.ruleId === 'route/missing-auth');
+    expect(routeHits.map((f) => f.message).sort()).toEqual([
+      expect.stringContaining('"DELETE"'),
+      expect.stringContaining('"POST"'),
+    ]);
+  });
 });

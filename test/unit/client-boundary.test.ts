@@ -88,4 +88,28 @@ export function Label() {
     const res = scanProject(proj.root);
     expect(res.findings.filter((f) => f.ruleId === 'boundary/server-module-in-client')).toEqual([]);
   });
+
+  it('detects destructured non-public process.env vars while honoring safe vars and window guards', () => {
+    const proj = makeTempProject({
+      'components/Client.tsx': `"use client";
+export function Client() {
+  const { DATABASE_URL, API_SECRET: secret, NODE_ENV, NEXT_PUBLIC_URL } = process.env;
+  let guarded = '';
+  if (typeof window === 'undefined') {
+    const { INTERNAL_TOKEN } = process.env;
+    guarded = INTERNAL_TOKEN ?? '';
+  }
+  return <div>{DATABASE_URL}{secret}{NODE_ENV}{NEXT_PUBLIC_URL}{guarded}</div>;
+}
+`,
+    });
+    cleanups.push(proj.cleanup);
+
+    const res = scanProject(proj.root);
+    const hits = res.findings.filter((f) => f.ruleId === 'boundary/server-module-in-client');
+    expect(hits.map((h) => h.evidence).sort()).toEqual([
+      'process.env.API_SECRET',
+      'process.env.DATABASE_URL',
+    ]);
+  });
 });

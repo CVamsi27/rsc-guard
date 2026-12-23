@@ -64,3 +64,17 @@ describe('rsc-guard CLI integration', () => {
     expect(parsed.result.ok).toBe(true);
   });
 });
+
+describe('invalid scan inputs', () => {
+  it.each([
+    ['non-directory target', [path.join(cleanFixture, 'tsconfig.json')], 'directory'],
+    ['empty config path', [cleanFixture, '--config='], '--config'],
+    ['empty separate config path', [cleanFixture, '-c', ''], '-c'],
+    ['invalid config fields', [cleanFixture, '--config', 'tsconfig.json'], 'compilerOptions'],
+  ] as const)('returns exit 2 for %s', (_case, args, hint) => {
+    const result = spawnSync(process.execPath, [cliBin, 'scan', ...args], { encoding: 'utf8' });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain(hint);
+    expect(result.stdout).toBe('');
+  });
+});

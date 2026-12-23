@@ -56,7 +56,7 @@ jobs:
 
 - **`rsc/prop-over-serialization`** (`error`) — catches full ORM/user records containing `passwordHash`, `accessToken`, `apiKey`, `ssn`, etc. passed to `'use client'` components even when the child prop type is narrowed.
 - **`action/missing-auth`** (`error`) — catches mutating `'use server'` actions without an auth check (supports NextAuth/Auth.js, Clerk, Better Auth, Lucia, Supabase `getUser`, Kinde, Iron Session, `next-safe-action` factories, and custom helpers up to depth 4).
-- **`action/supabase-get-session`** (`error`) — catches server code calling `.auth.getSession()` without `.auth.getUser()` / `.auth.getClaims()`.
+- **`action/supabase-get-session`** (`error`) — catches server code calling `.auth.getSession()` without `.auth.getUser()` / `.auth.getClaims()`. "Server code" means route handlers, `'use server'` modules, and modules with inline server actions, plus the modules they import — browser-only modules are out of scope.
 - **`action/missing-input-validation`** (`warning`) — warns on parameterized mutating Server Actions without schema validation.
 - **`boundary/server-module-in-client`** (`error`) — traces transitive value imports from `'use client'` to `server-only`, DB/server SDKs, or non-public `process.env.*` (ignoring type-only imports and stopping at `'use server'` RPC boundaries).
 - **`boundary/public-env-secret`** (`error`) — catches secret-looking `NEXT_PUBLIC_*` / `VITE_*` variable names in code, `next.config.*`, and `.env*` files (never prints values).
@@ -65,11 +65,14 @@ jobs:
 
 ## Configuration & Suppressions
 
-Create `rsc-guard.config.json` in your project root (all fields optional):
+Scan a directory containing JavaScript or TypeScript sources. The scanner includes `.mts` and `.cts` files, skips declaration files, and excludes test files unless you pass `--include-tests` or set `includeTests` to `true`.
+
+Create `rsc-guard.config.json` in your project root. All fields are optional. Use arrays of strings for paths, helper names and field names. Rule levels are `off`, `warning` and `error`. Invalid values, unknown settings and unknown rule IDs stop the scan with exit code 2. An optional `$schema` entry is ignored.
 
 ```json
 {
   "exclude": ["legacy/**"],
+  "includeTests": false,
   "authFunctions": ["ensureTenantAccess"],
   "validationFunctions": ["parsePayload"],
   "sensitiveFields": ["internalSecret"],
@@ -80,7 +83,9 @@ Create `rsc-guard.config.json` in your project root (all fields optional):
 }
 ```
 
-Suppress an individual finding with a reason:
+Directory exclusions such as `**/generated/` and `**/generated` match the same folders at the root and in nested projects.
+
+Use a comment on the same line or a next-line comment to suppress an individual finding. RSC Guard recognizes JSX comments and ignores directive text inside strings or rendered JSX text.
 
 ```ts
 // rsc-guard-ignore-next-line action/missing-auth: public lead capture form

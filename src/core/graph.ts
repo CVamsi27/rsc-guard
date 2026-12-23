@@ -36,6 +36,8 @@ export interface ProjectContext {
   modulesByRel: Map<string, ModuleInfo>;
   /** Maps a client-reachable filePath to the shortest POSIX relPath import chain from a `'use client'` module. */
   clientReachableFiles: Map<string, string[]>;
+  /** Maps a server-reachable filePath to the shortest POSIX relPath import chain from a server root. */
+  serverReachableFiles: Map<string, string[]>;
   projectFiles: string[];
 }
 
@@ -51,13 +53,16 @@ const SKIP_DIRS = new Set([
   '.vercel',
 ]);
 
-const SOURCE_EXT_RE = /\.(ts|tsx|js|jsx|mjs|cjs)$/;
-const TEST_FILE_RE = /(\.(test|spec)\.(ts|tsx|js|jsx|mjs|cjs)|(^|\/)__tests__\/)/;
-const ROUTE_HANDLER_RE = /(^|\/)(src\/)?app\/(.*\/)?route\.(ts|tsx|js|jsx|mjs)$/;
-const MIDDLEWARE_RE = /(^|\/)(src\/)?(middleware|proxy)\.(ts|js|mjs)$/;
+const SOURCE_EXT_RE = /\.(tsx?|jsx?|[mc][jt]s)$/;
+const DECLARATION_RE = /\.d\.[mc]?ts$/;
+export const NEXT_CONFIG_RE = /(^|\/)next\.config\.[mc]?[jt]s$/;
+const TEST_FILE_RE = /(\.(test|spec)\.(tsx?|jsx?|[mc][jt]s)|(^|\/)__tests__\/)/;
+const ROUTE_HANDLER_RE = /(^|\/)(src\/)?app\/(.*\/)?route\.(tsx?|jsx?|[mc][jt]s)$/;
+const MIDDLEWARE_RE = /(^|\/)(src\/)?(middleware|proxy)\.[mc]?[jt]s$/;
 
 export function loadProjectContext(inputRootDir: string, config: GuardConfig): ProjectContext {
   const rootDir = realpathSync(inputRootDir);
+  if (!statSync(rootDir).isDirectory()) throw new Error(`Expected a project directory: ${inputRootDir}`);
   const { compilerOptions, fileNames } = resolveProgramInputs(rootDir, config);
   const host = ts.createCompilerHost(compilerOptions);
   const origGetSourceFile = host.getSourceFile.bind(host);
@@ -140,6 +145,7 @@ export function loadProjectContext(inputRootDir: string, config: GuardConfig): P
   }
 
   const clientReachableFiles = computeClientReachability(modules);
+  const serverReachableFiles = computeServerReachability(modules);
 
   return {
     rootDir,
@@ -149,8 +155,13 @@ export function loadProjectContext(inputRootDir: string, config: GuardConfig): P
     modules,
     modulesByRel,
     clientReachableFiles,
+    serverReachableFiles,
     projectFiles: [...modules.keys()].sort(),
   };
+}
+
+function isWithinDir(target: string, root: string): boolean {
+  return target === root || target.startsWith(`${root}${path.sep}`);
 }
 
 function resolveNearestTsconfig(
@@ -161,9 +172,15 @@ function resolveNearestTsconfig(
   cacheMap: Map<string, { options: ts.CompilerOptions; cache: ts.ModuleResolutionCache }>,
 ): { options: ts.CompilerOptions; cache: ts.ModuleResolutionCache } {
   let dir = path.dirname(filePath);
-  while (dir.startsWith(rootDir)) {
+  const visitedDirs: string[] = [];
+  const storeAll = (entry: { options: ts.CompilerOptions; cache: ts.ModuleResolutionCache }) => {
+    for (const d of visitedDirs) cacheMap.set(d, entry);
+    return entry;
+  };
+  while (isWithinDir(dir, rootDir)) {
     const cached = cacheMap.get(dir);
-    if (cached) return cached;
+    if (cached) return storeAll(cached);
+    visitedDirs.push(dir);
     const tsconfig = existsSync(path.join(dir, 'tsconfig.json'))
       ? path.join(dir, 'tsconfig.json')
       : existsSync(path.join(dir, 'jsconfig.json'))
@@ -183,8 +200,7 @@ function resolveNearestTsconfig(
           options,
           cache: ts.createModuleResolutionCache(dir, (f) => f, options),
         };
-        cacheMap.set(dir, entry);
-        return entry;
+        return storeAll(entry);
       }
     }
     if (dir === rootDir) break;
@@ -192,7 +208,7 @@ function resolveNearestTsconfig(
     if (parent === dir) break;
     dir = parent;
   }
-  return { options: fallbackOptions, cache: fallbackCache };
+  return storeAll({ options: fallbackOptions, cache: fallbackCache });
 }
 
 function resolveProgramInputs(
@@ -232,9 +248,9 @@ function resolveProgramInputs(
         jsx: parsed.options.jsx ?? ts.JsxEmit.Preserve,
       };
       for (const f of parsed.fileNames) {
-        if (!SOURCE_EXT_RE.test(f) || f.endsWith('.d.ts')) continue;
+        if (!SOURCE_EXT_RE.test(f) || DECLARATION_RE.test(f)) continue;
         const real = safeRealpath(f);
-        if (!real.startsWith(rootDir)) continue;
+        if (!isWithinDir(real, rootDir)) continue;
         const rel = toPosixRel(rootDir, real);
         if (isExcludedRel(rel, config)) continue;
         discovered.add(real);
@@ -270,7 +286,7 @@ function walkSourceFiles(
       const relDir = toPosixRel(rootDir, full);
       if (config.exclude.some((pat) => matchesGlob(relDir, pat))) continue;
       walkSourceFiles(rootDir, full, config, out);
-    } else if (entry.isFile() && SOURCE_EXT_RE.test(entry.name) && !entry.name.endsWith('.d.ts')) {
+    } else if (entry.isFile() && SOURCE_EXT_RE.test(entry.name) && !DECLARATION_RE.test(entry.name)) {
       const real = safeRealpath(full);
       const rel = toPosixRel(rootDir, real);
       if (isExcludedRel(rel, config)) continue;
@@ -283,7 +299,15 @@ function isExcludedRel(relPosix: string, config: GuardConfig): boolean {
   const parts = relPosix.split('/');
   if (parts.some((p) => SKIP_DIRS.has(p))) return true;
   if (!config.includeTests && TEST_FILE_RE.test(relPosix)) return true;
-  return config.exclude.some((pat) => matchesGlob(relPosix, pat));
+  if (config.exclude.some((pat) => matchesGlob(relPosix, pat))) return true;
+  // Also match parent directory prefixes so tsconfig-included files obey
+  // directory exclusions (e.g. `**/generated`) identically to walkSourceFiles.
+  let prefix = '';
+  for (let i = 0; i < parts.length - 1; i++) {
+    prefix = prefix ? `${prefix}/${parts[i]}` : parts[i]!;
+    if (config.exclude.some((pat) => matchesGlob(prefix, pat))) return true;
+  }
+  return false;
 }
 
 function hasLeadingDirective(statements: ts.NodeArray<ts.Statement>, directive: string): boolean {
@@ -486,6 +510,53 @@ function computeClientReachability(modules: Map<string, ModuleInfo>): Map<string
       if (!targetMod) continue;
       // CRITICAL: Next.js compiles imports of `'use server'` modules from client code into RPC proxies.
       if (targetMod.hasUseServer) continue;
+      if (reachable.has(targetMod.filePath)) continue;
+      const nextChain = [...chain, targetMod.relPath];
+      reachable.set(targetMod.filePath, nextChain);
+      queue.push({ file: targetMod.filePath, chain: nextChain });
+    }
+  }
+
+  return reachable;
+}
+
+/**
+ * A module is a server root when its own body is server code: an App Router route
+ * handler, a `'use server'` module, or a module that declares an inline `'use server'`
+ * action. Everything else is only server code when a server root reaches it.
+ */
+export function isServerRoot(mod: ModuleInfo): boolean {
+  return mod.isRouteHandler || mod.hasUseServer || mod.inlineServerActions.length > 0;
+}
+
+function computeServerReachability(modules: Map<string, ModuleInfo>): Map<string, string[]> {
+  const reachable = new Map<string, string[]>();
+  const queue: Array<{ file: string; chain: string[] }> = [];
+
+  for (const mod of modules.values()) {
+    if (isServerRoot(mod)) {
+      const chain = [mod.relPath];
+      reachable.set(mod.filePath, chain);
+      queue.push({ file: mod.filePath, chain });
+    }
+  }
+
+  while (queue.length > 0) {
+    const { file, chain } = queue.shift()!;
+    const mod = modules.get(file);
+    if (!mod) continue;
+
+    for (const imp of mod.valueImports) {
+      if (!imp.targetFile) continue;
+      const targetMod = modules.get(imp.targetFile);
+      if (!targetMod) continue;
+      // Mirror of the client BFS caveat: a `'use server'` module crosses the boundary
+      // as an RPC proxy, and it is a server root in its own right, so its own imports
+      // are already covered by the entry seeded above.
+      if (targetMod.hasUseServer) continue;
+      // The client boundary cuts the other way: a `'use client'` module (and only what
+      // it reaches) is browser code, never server code.
+      if (targetMod.hasUseClient) continue;
       if (reachable.has(targetMod.filePath)) continue;
       const nextChain = [...chain, targetMod.relPath];
       reachable.set(targetMod.filePath, nextChain);
