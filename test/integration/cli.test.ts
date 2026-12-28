@@ -1,3 +1,5 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -63,4 +65,20 @@ describe('rsc-guard CLI integration', () => {
     expect(parsed.result.findings).toEqual([]);
     expect(parsed.result.ok).toBe(true);
   });
+});
+
+it('can reject empty scans even in advisory mode', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rsc-guard-empty-'));
+  try {
+    const run = (target: string, ...flags: string[]) => spawnSync(process.execPath,
+      [cliBin, 'scan', target, '--fail-on=none', ...flags], { encoding: 'utf8' });
+    expect(run(dir).status).toBe(0);
+    const empty = run(dir, '--require-files');
+    expect(empty.status).toBe(2);
+    expect(empty.stdout).toBe('');
+    expect(empty.stderr).toContain('No source files were scanned');
+    expect(run(cleanFixture, '--require-files').status).toBe(0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

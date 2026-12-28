@@ -11,6 +11,7 @@ export type ParsedCommand =
       failOn: FailOnThreshold;
       configPath?: string;
       includeTests: boolean;
+      requireFiles: boolean;
     };
 
 const VALID_FORMATS = new Set<OutputFormat>(['terminal', 'json', 'sarif', 'markdown']);
@@ -32,10 +33,15 @@ export function parseArgs(argv: readonly string[], cwd: string): ParsedCommand {
   let failOn: FailOnThreshold = 'error';
   let configPath: string | undefined;
   let includeTests = false;
+  let requireFiles = false;
 
   for (let i = 1; i < argv.length; i++) {
     const arg = argv[i]!;
     if (arg === '--help' || arg === '-h') return { kind: 'help' };
+    if (arg === '--require-files') {
+      requireFiles = true;
+      continue;
+    }
     if (arg === '--include-tests') {
       includeTests = true;
       continue;
@@ -91,7 +97,7 @@ export function parseArgs(argv: readonly string[], cwd: string): ParsedCommand {
     throw new Error(`Unexpected extra argument "${arg}".`);
   }
 
-  return { kind: 'scan', targetDir, format, failOn, configPath, includeTests };
+  return { kind: 'scan', targetDir, format, failOn, configPath, includeTests, requireFiles };
 }
 
 function requireValue(argv: readonly string[], index: number, flag: string): string {
@@ -116,6 +122,7 @@ export function formatHelp(): string {
     '  --format, -f <fmt>      Output format: terminal | json | sarif | markdown (default: terminal)',
     '  --fail-on <level>       Exit 1 threshold: error | warning | none (default: error)',
     '  --config, -c <file>     Path to rsc-guard.config.json',
+    '  --require-files         Exit 2 if no source files were scanned',
     '  --include-tests         Include test files in scan',
     '',
     'Exit codes: 0 pass, 1 findings at/above --fail-on, 2 usage/runtime error',
