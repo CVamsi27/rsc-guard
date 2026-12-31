@@ -23,6 +23,7 @@ npx @veillelabs/rsc-guard rules
 - `--format, -f <terminal|json|sarif|markdown>` (default: `terminal`)
 - `--fail-on <error|warning|none>` (default: `error`)
 - `--config <path>` — path to `rsc-guard.config.json`
+- `--require-files` — in CI, exit 2 before printing a report if no source files were scanned. Without this flag an empty run is allowed.
 - `--include-tests` — include `*.test.*` / `*.spec.*` files
 
 Exit codes: `0` pass, `1` finding at or above `--fail-on`, `2` usage or runtime error.

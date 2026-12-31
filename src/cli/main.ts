@@ -45,6 +45,12 @@ function main(): number {
       configOverrides: cmd.includeTests ? { includeTests: true } : undefined,
     });
 
+    if (cmd.requireFiles && result.stats.filesScanned === 0) {
+      throw new Error(
+        'No source files were scanned. Check the target directory and exclusion rules.',
+      );
+    }
+
     const version = getVersion();
     const output =
       cmd.format === 'sarif'
