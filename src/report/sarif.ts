@@ -49,7 +49,7 @@ export interface SarifLog {
   }>;
 }
 
-export function buildSarifLog(result: ScanResult, version = '0.1.0'): SarifLog {
+export function buildSarifLog(result: ScanResult, version = '0.2.0'): SarifLog {
   return {
     $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
     version: '2.1.0',
@@ -113,6 +113,6 @@ export function buildSarifLog(result: ScanResult, version = '0.1.0'): SarifLog {
   };
 }
 
-export function formatSarif(result: ScanResult, version = '0.1.0'): string {
+export function formatSarif(result: ScanResult, version = '0.2.0'): string {
   return JSON.stringify(buildSarifLog(result, version), null, 2);
 }
